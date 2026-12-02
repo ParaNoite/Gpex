@@ -43,7 +43,8 @@ class_name ApexMovementConfig
 ## Rapid scroll-up W impulses add perpendicular vectors & clamp length -> lossless ~90° turn!
 @export var lurch_window: float = 0.40         # Post-jump lurch duration (400ms)
 @export var lurch_plateau_time: float = 0.20   # First 200ms at 100% peak lurch strength
-@export var lurch_impulse: float = 4.2         # Peak additive horizontal impulse (m/s) per rising edge
+@export var lurch_impulse: float = 1.85        # Peak additive impulse (~9°/notch at 400 UPS; lossless <=90°, bleeds >90°)
+@export var lurch_min_speed_cap: float = 2.4   # Low floor so 180° reversals cannot re-accelerate to sprint speed
 
 @export_group("r5 Slide & Slope Physics")
 @export var slide_min_entry_speed: float = 6.3 # ~248 UPS (below this -> normal crouch friction = Dead Slide)
@@ -70,7 +71,6 @@ class_name ApexMovementConfig
 @export var climb_detect_distance: float = 0.62
 @export var climb_facing_dot: float = 0.35
 @export var climb_cooldown_time: float = 0.18
-@export var climb_end_hop_velocity: float = 3.1 # Brief small hop/pop at the end of climb stamina
 @export var wall_jump_normal_impulse: float = 6.6
 @export var wall_jump_up_velocity: float = 7.3
 
@@ -80,7 +80,8 @@ class_name ApexMovementConfig
 ## friction clamps it. Pressing Crouch + Jump during those ticks naturally triggers
 ## Slide Boost + Jump = emergent Superglide!
 @export var mantle_duration: float = 0.24
-@export var mantle_pop_height: float = 0.26    # Signature brief upward hop arc over the ledge lip
+@export var mantle_end_hop_up: float = 2.2     # Oblique forward-upward hop onto ledge at mantle end
+@export var mantle_end_hop_forward: float = 4.2
 @export var mantle_max_ledge_height: float = 1.85
 @export var mantle_min_ledge_height: float = 0.55
 @export var mantle_exit_speed: float = 10.2

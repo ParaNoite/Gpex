@@ -346,23 +346,26 @@ func _physics_process(delta: float) -> void:
 			_perform_air_jump(wish_dir)
 			jumped_this_frame = true
 
-	# If mantle-exit ticks expired without jumping or sliding, clamp velocity like r5 mantle-end
+	# If mantle-exit ticks expired without jumping or sliding, apply Apex's brief
+	# oblique forward-upward hop onto/over the ledge instead of freezing dead
 	if in_mantle_exit and mantle_exit_ticks == 0 and move_type == MoveType.GROUND and not jumped_this_frame:
-		var horiz := Vector3(velocity.x, 0.0, velocity.z)
-		var clamp_spd := config.walk_speed * 0.85
-		if horiz.length() > clamp_spd:
-			horiz = horiz.normalized() * clamp_spd
-			velocity.x = horiz.x
-			velocity.z = horiz.z
+		var hop_dir := -mantle_wall_normal
+		hop_dir.y = 0.0
+		hop_dir = hop_dir.normalized() if hop_dir.length() > 0.01 else -global_transform.basis.z
+		velocity.x = hop_dir.x * config.mantle_end_hop_forward
+		velocity.z = hop_dir.z * config.mantle_end_hop_forward
+		velocity.y = config.mantle_end_hop_up
+		_set_move_type(MoveType.AIR)
+		on_floor = false
+		jumped_this_frame = true
 
-	# Update crouch & slide posture
+	# Pure state-based Apex Slide entry:
+	# Whenever on floor + crouching + fast enough (including landing while already crouched!), enter SLIDE!
 	if on_floor and not jumped_this_frame:
 		var on_downhill := _get_slope_downhill_factor() > 0.08
 		if wants_crouch:
 			if move_type != MoveType.SLIDE:
-				var just_landed_crouching := not was_on_floor
-				if crouch_just_requested or just_landed_crouching:
-					_try_enter_slide(wish_dir, on_downhill)
+				_try_enter_slide(wish_dir, on_downhill)
 			else:
 				if get_horizontal_speed() < config.slide_exit_speed and not on_downhill:
 					_set_move_type(MoveType.GROUND)
@@ -573,7 +576,8 @@ func _apply_r5_lurch(lurch_dir: Vector3, strength: float) -> void:
 	var horiz := Vector3(velocity.x, 0.0, velocity.z)
 	var old_speed := horiz.length()
 	var new_vel := horiz + lurch_dir * (config.lurch_impulse * strength)
-	var max_speed := maxf(old_speed, config.sprint_speed * speed_multiplier)
+	# Never allow Lurch to accelerate above old_speed (only tiny floor for standing jumps)
+	var max_speed := maxf(old_speed, config.lurch_min_speed_cap)
 	if new_vel.length() > max_speed:
 		new_vel = new_vel.normalized() * max_speed
 	velocity.x = new_vel.x
@@ -666,16 +670,11 @@ func _tick_wall_climb(input_vec: Vector2, wants_crouch: bool, delta: float) -> v
 		_perform_wall_jump(climb_wall_normal)
 		return
 
-	if wants_crouch:
+	if wants_crouch or climb_stamina <= 0.0:
 		_set_move_type(MoveType.AIR)
 		climb_cooldown = config.climb_cooldown_time
-		return
-
-	# Reaching end of climb stamina triggers Apex's brief climb-end small hop/pop
-	if climb_stamina <= 0.0:
-		_set_move_type(MoveType.AIR)
-		climb_cooldown = config.climb_cooldown_time
-		velocity.y = config.climb_end_hop_velocity
+		if climb_stamina <= 0.0:
+			velocity = climb_wall_normal * 1.1 + Vector3(0.0, -0.4, 0.0)
 		return
 
 	var current_wall := _detect_wall_normal()
@@ -773,11 +772,9 @@ func _tick_mantle(wish_dir: Vector3, input_vec: Vector2, crouch_just_requested: 
 
 	var y_t := 1.0 - pow(1.0 - progress, 3.0)
 	var xz_t := smoothstep(0.18, 1.0, progress)
-	# Signature Apex climb-top small hop arc over the ledge lip
-	var pop_arc := sin(progress * PI) * config.mantle_pop_height
 	global_position = Vector3(
 		lerpf(mantle_start_pos.x, mantle_target_pos.x, xz_t),
-		lerpf(mantle_start_pos.y, mantle_target_pos.y, y_t) + pop_arc,
+		lerpf(mantle_start_pos.y, mantle_target_pos.y, y_t),
 		lerpf(mantle_start_pos.z, mantle_target_pos.z, xz_t)
 	)
 	velocity = Vector3.ZERO
