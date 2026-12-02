@@ -218,7 +218,7 @@ func _build_ui() -> void:
 	help_panel.add_child(help_vbox)
 
 	var title := Label.new()
-	title.text = "Gpex [r5 底层物理涌现分支]"
+	title.text = "Gpex — Apex (r5) 底层物理测试场"
 	title.add_theme_font_size_override("font_size", 15)
 	title.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
 	help_vbox.add_child(title)
