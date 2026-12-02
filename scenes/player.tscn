@@ -1,0 +1,144 @@
+[gd_scene format=3 uid="uid://vf1h76jbfhd"]
+
+[ext_resource type="Script" uid="uid://bhxuvq2sdsfxk" path="res://scripts/apex_player.gd" id="1_player"]
+[ext_resource type="Script" uid="uid://dr0lehtcwgui6" path="res://scripts/hud.gd" id="2_hud"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.38
+height = 1.6870606
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_ceil"]
+radius = 0.34
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_cam"]
+radius = 0.2
+
+[sub_resource type="StandardMaterial3D" id="Mat_Armor"]
+albedo_color = Color(0.92, 0.38, 0.14, 1)
+roughness = 0.5
+
+[sub_resource type="BoxMesh" id="BoxMesh_Torso"]
+material = SubResource("Mat_Armor")
+size = Vector3(0.46, 0.56, 0.28)
+
+[sub_resource type="StandardMaterial3D" id="Mat_Dark"]
+albedo_color = Color(0.16, 0.18, 0.22, 1)
+roughness = 0.7
+
+[sub_resource type="BoxMesh" id="BoxMesh_Jumpkit"]
+material = SubResource("Mat_Dark")
+size = Vector3(0.32, 0.36, 0.18)
+
+[sub_resource type="StandardMaterial3D" id="Mat_Visor"]
+albedo_color = Color(0.15, 0.85, 1, 1)
+emission_enabled = true
+emission = Color(0.15, 0.85, 1, 1)
+emission_energy_multiplier = 1.4
+
+[sub_resource type="BoxMesh" id="BoxMesh_Thruster"]
+material = SubResource("Mat_Visor")
+size = Vector3(0.24, 0.08, 0.06)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Helmet"]
+material = SubResource("Mat_Dark")
+size = Vector3(0.3, 0.3, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Visor"]
+material = SubResource("Mat_Visor")
+size = Vector3(0.26, 0.1, 0.05)
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_Arm"]
+material = SubResource("Mat_Dark")
+radius = 0.08
+height = 0.54
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_Leg"]
+material = SubResource("Mat_Dark")
+radius = 0.1
+height = 0.72
+
+[node name="ApexPlayer" type="CharacterBody3D" unique_id=1795466189]
+floor_max_angle = 0.872665
+script = ExtResource("1_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1118570900]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0542144, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="CeilingCheck" type="ShapeCast3D" parent="." unique_id=1156076422]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+shape = SubResource("SphereShape3D_ceil")
+target_position = Vector3(0, 0.55, 0)
+
+[node name="Head" type="Node3D" parent="." unique_id=1369722584]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
+
+[node name="FirstPersonCamera" type="Camera3D" parent="Head" unique_id=1209400512]
+current = true
+fov = 95.0
+
+[node name="SpringArm3D" type="SpringArm3D" parent="Head" unique_id=1872426966]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.45, 0.2, 0)
+shape = SubResource("SphereShape3D_cam")
+spring_length = 3.8
+
+[node name="ThirdPersonCamera" type="Camera3D" parent="Head/SpringArm3D" unique_id=468220618]
+fov = 90.0
+
+[node name="CharacterVisual" type="Node3D" parent="." unique_id=405830736]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.623749, 0)
+
+[node name="BodyPivot" type="Node3D" parent="CharacterVisual" unique_id=410625859]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+
+[node name="TorsoMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot" unique_id=1117050212]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.24, 0)
+mesh = SubResource("BoxMesh_Torso")
+
+[node name="JumpkitMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot" unique_id=1156596615]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.28, 0.21)
+mesh = SubResource("BoxMesh_Jumpkit")
+
+[node name="ThrusterGlow" type="MeshInstance3D" parent="CharacterVisual/BodyPivot/JumpkitMesh" unique_id=886246072]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.14, 0.08)
+mesh = SubResource("BoxMesh_Thruster")
+
+[node name="HeadMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot" unique_id=1798728752]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7, 0)
+mesh = SubResource("BoxMesh_Helmet")
+
+[node name="VisorMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot/HeadMesh" unique_id=1768833289]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02, -0.15)
+mesh = SubResource("BoxMesh_Visor")
+
+[node name="LeftArmPivot" type="Node3D" parent="CharacterVisual/BodyPivot" unique_id=1578164463]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.32, 0.44, 0)
+
+[node name="LeftArmMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot/LeftArmPivot" unique_id=2014867056]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.24, 0)
+mesh = SubResource("CapsuleMesh_Arm")
+
+[node name="RightArmPivot" type="Node3D" parent="CharacterVisual/BodyPivot" unique_id=1610697314]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.32, 0.44, 0)
+
+[node name="RightArmMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot/RightArmPivot" unique_id=549433431]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.24, 0)
+mesh = SubResource("CapsuleMesh_Arm")
+
+[node name="LeftLegPivot" type="Node3D" parent="CharacterVisual/BodyPivot" unique_id=501928215]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.13, -0.05, 0)
+
+[node name="LeftLegMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot/LeftLegPivot" unique_id=2057471201]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.36, 0)
+mesh = SubResource("CapsuleMesh_Leg")
+
+[node name="RightLegPivot" type="Node3D" parent="CharacterVisual/BodyPivot" unique_id=1875467308]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.13, -0.05, 0)
+
+[node name="RightLegMesh" type="MeshInstance3D" parent="CharacterVisual/BodyPivot/RightLegPivot" unique_id=266905991]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.36, 0)
+mesh = SubResource("CapsuleMesh_Leg")
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1406447700]
+script = ExtResource("2_hud")
+player_path = NodePath("..")
