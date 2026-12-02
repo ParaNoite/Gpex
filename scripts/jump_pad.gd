@@ -25,8 +25,9 @@ func _on_body_entered(body: Node3D) -> void:
 	var horiz_vel := Vector3(player.velocity.x, 0.0, player.velocity.z)
 	var launch_dir := horiz_vel.normalized() if horiz_vel.length() > 0.5 else -player.global_transform.basis.z
 
-	var up_spd := slide_up_speed if player.is_sliding else normal_up_speed
-	var fwd_spd := slide_forward_speed if player.is_sliding else normal_forward_speed
+	var sliding := player.move_type == ApexPlayer.MoveType.SLIDE
+	var up_spd := slide_up_speed if sliding else normal_up_speed
+	var fwd_spd := slide_forward_speed if sliding else normal_forward_speed
 
 	var launch_vel := launch_dir * maxf(fwd_spd, horiz_vel.length()) + Vector3(0.0, up_spd, 0.0)
 	player.launch(launch_vel, lurch_window_bonus, true)

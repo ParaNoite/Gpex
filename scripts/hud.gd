@@ -1,10 +1,10 @@
 extends CanvasLayer
 class_name ApexMovementHUD
 
-## Real-time Apex / Source Movement Telemetry HUD
-## Displays: UPS & m/s speed, movement state, Lurch window, Slide CD, Jump Fatigue,
-## Climb Stamina, dynamic action prompts (Zipline / Superglide window / Double Jump),
-## live key-press overlay, and controls guide.
+## r5 / Source Engine Telemetry HUD (cl_showpos style)
+## Displays pure underlying engine state rather than scripted tech badges:
+## MoveType, UPS / m/s / Vy, Lurch decay, Slide CD, Anti-MultiJump multiplier,
+## Climb Stamina, Coyote status, and live key/scroll input visualizer.
 
 @export var player_path: NodePath
 
@@ -62,7 +62,7 @@ func _build_ui() -> void:
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(crosshair)
 
-	# 1b. Center-Below Action Prompt (Zipline / Superglide Window / Double Jump)
+	# 1b. World Interaction Prompt (only genuine world interactables & air-jump charge)
 	prompt_label = Label.new()
 	prompt_label.text = ""
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -71,19 +71,19 @@ func _build_ui() -> void:
 	prompt_label.offset_right = 220
 	prompt_label.offset_top = 28
 	prompt_label.offset_bottom = 58
-	prompt_label.add_theme_font_size_override("font_size", 15)
+	prompt_label.add_theme_font_size_override("font_size", 14)
 	prompt_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30))
 	prompt_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
 	prompt_label.add_theme_constant_override("outline_size", 4)
 	prompt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(prompt_label)
 
-	# 2. Bottom-Center Speedometer & Telemetry Panel
+	# 2. Bottom-Center Speedometer & Engine Telemetry Panel
 	var speed_panel := _make_panel()
 	speed_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	speed_panel.offset_left = -235
-	speed_panel.offset_right = 235
-	speed_panel.offset_top = -168
+	speed_panel.offset_left = -245
+	speed_panel.offset_right = 245
+	speed_panel.offset_top = -170
 	speed_panel.offset_bottom = -20
 	root.add_child(speed_panel)
 
@@ -92,7 +92,7 @@ func _build_ui() -> void:
 	speed_panel.add_child(speed_vbox)
 
 	state_label = Label.new()
-	state_label.text = "IDLE"
+	state_label.text = "GROUND"
 	state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	state_label.add_theme_font_size_override("font_size", 16)
 	state_label.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
@@ -118,7 +118,6 @@ func _build_ui() -> void:
 	speed_bar.custom_minimum_size = Vector2(0, 8)
 	speed_vbox.add_child(speed_bar)
 
-	# Telemetry bars row: Lurch, Slide CD, Jump Fatigue, Climb Stamina
 	var bars_row := HBoxContainer.new()
 	bars_row.add_theme_constant_override("separation", 8)
 	speed_vbox.add_child(bars_row)
@@ -126,7 +125,7 @@ func _build_ui() -> void:
 	var lurch_col := VBoxContainer.new()
 	lurch_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var lurch_lbl := Label.new()
-	lurch_lbl.text = "LURCH"
+	lurch_lbl.text = "LURCH 衰减"
 	lurch_lbl.add_theme_font_size_override("font_size", 11)
 	lurch_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.3))
 	lurch_bar = _make_small_bar()
@@ -137,7 +136,7 @@ func _build_ui() -> void:
 	var slide_col := VBoxContainer.new()
 	slide_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var slide_lbl := Label.new()
-	slide_lbl.text = "滑铲就绪"
+	slide_lbl.text = "滑铲冷却"
 	slide_lbl.add_theme_font_size_override("font_size", 11)
 	slide_lbl.add_theme_color_override("font_color", Color(0.45, 0.95, 0.65))
 	slide_cd_bar = _make_small_bar()
@@ -148,7 +147,7 @@ func _build_ui() -> void:
 	var fatigue_col := VBoxContainer.new()
 	fatigue_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fatigue_lbl = Label.new()
-	fatigue_lbl.text = "疲劳 Lv.0"
+	fatigue_lbl.text = "跳高 1.00x"
 	fatigue_lbl.add_theme_font_size_override("font_size", 11)
 	fatigue_lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.48))
 	fatigue_bar = _make_small_bar()
@@ -205,13 +204,13 @@ func _build_ui() -> void:
 	row3.add_child(_make_key_box("space", "SPACE 跳", 148))
 	keys_vbox.add_child(row3)
 
-	# 4. Top-Left Controls Guide & Status
+	# 4. Top-Left Controls Guide
 	help_panel = _make_panel()
 	help_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	help_panel.offset_left = 18
 	help_panel.offset_top = 18
-	help_panel.offset_right = 415
-	help_panel.offset_bottom = 335
+	help_panel.offset_right = 420
+	help_panel.offset_bottom = 320
 	root.add_child(help_panel)
 
 	var help_vbox := VBoxContainer.new()
@@ -219,23 +218,21 @@ func _build_ui() -> void:
 	help_panel.add_child(help_vbox)
 
 	var title := Label.new()
-	title.text = "Gpex — Apex 魔改起源引擎全套身法测试场"
+	title.text = "Gpex [r5 底层物理涌现分支]"
 	title.add_theme_font_size_override("font_size", 15)
 	title.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
 	help_vbox.add_child(title)
 
 	var controls_text := Label.new()
 	controls_text.text = (
-		"WASD: 移动  |  鼠标前滚轮: 前进 (Tap-Strafe)\n" +
-		"Space / 后滚轮: 跳跃  |  C: 切蹲  |  Ctrl: 长按蹲\n" +
-		"E: 交互滑索  |  Shift: 走/跑  |  F1: 自动冲刺\n" +
-		"V: 1P/3P小人  |  R: 重置  |  H: 隐藏提示  |  ESC: 鼠标\n\n" +
-		"• 爬墙 / 翻越: 空中面墙按W爬墙(支持AD侧爬,跳=爬墙蹬墙跳)\n" +
-		"• Superglide(SG): 翻越快结束瞬间同时按 跳+蹲 (支持WASD变向)\n" +
-		"• 滑索超级跳/精英跳: E上索瞬间立刻按跳 (可空中180°+TS)\n" +
-		"• 翻越取消/翻越跳: 翻越初期按S或蹲松手, 衔接滑索超级跳\n" +
-		"• 疲劳蹬墙跳: 原地小跳触发疲劳 → 贴墙再跳(无需助跑)\n" +
-		"• 跳板二段跳: 踩跳板后空中再按跳 (刷新Lurch可180° TS)"
+		"WASD: 移动  |  前滚轮: W 脉冲  |  Space/后滚轮: 跳跃\n" +
+		"C: 切蹲  |  Ctrl: 长按蹲  |  E: 滑索  |  Shift: 走/跑\n" +
+		"F1: 自动冲刺  |  V: 1P/3P  |  R: 重置  |  H: 隐藏提示\n\n" +
+		"纯底层物理涌现（无写死特技分支）：\n" +
+		"• 矢量加法 Lurch → TS / Ras-Strafe / Neo-Strafe\n" +
+		"• 爬墙 Vy<=5.4 阈值 + 跳跃疲劳 → 蹬墙跳 / 原地疲劳蹬墙跳\n" +
+		"• 翻越结束瞬时过渡帧 + 正常滑铲 + 跳 → 定向 Superglide\n" +
+		"• 地面/翻越土狼时间 + E滑索 + 跳 → 滑索超级跳 / 翻越跳"
 	)
 	controls_text.add_theme_font_size_override("font_size", 12)
 	controls_text.add_theme_color_override("font_color", Color(0.88, 0.90, 0.94))
@@ -298,56 +295,37 @@ func _process(_delta: float) -> void:
 
 	var ups := player.get_ups()
 	var mps := player.get_horizontal_speed()
+	var coyote_str := " | COYOTE" if player.coyote_timer > 0.0 else ""
 
 	speed_label.text = "%d UPS" % roundi(ups)
-	speed_sub_label.text = "%.2f m/s   |   Vy: %.1f" % [mps, player.velocity.y]
-	state_label.text = player.get_state_name()
+	speed_sub_label.text = "%.2f m/s   |   Vy: %.1f%s" % [mps, player.velocity.y, coyote_str]
+	state_label.text = player.get_move_type_name()
 	speed_bar.value = ups
 
-	match player.state:
-		ApexPlayer.MoveState.SLIDE:
+	match player.move_type:
+		ApexPlayer.MoveType.SLIDE:
 			state_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
-		ApexPlayer.MoveState.DEAD_SLIDE:
-			state_label.add_theme_color_override("font_color", Color(1.0, 0.26, 0.26))
-		ApexPlayer.MoveState.SUPERGLIDE:
-			state_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.20))
-		ApexPlayer.MoveState.SUPERJUMP:
-			state_label.add_theme_color_override("font_color", Color(0.25, 1.0, 0.90))
-		ApexPlayer.MoveState.DOUBLE_JUMP:
-			state_label.add_theme_color_override("font_color", Color(0.35, 1.0, 0.55))
-		ApexPlayer.MoveState.CLIMB, ApexPlayer.MoveState.MANTLE:
+		ApexPlayer.MoveType.WALL_CLIMB, ApexPlayer.MoveType.MANTLE:
 			state_label.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
-		ApexPlayer.MoveState.ZIPLINE:
+		ApexPlayer.MoveType.ZIPLINE:
 			state_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.25))
-		ApexPlayer.MoveState.WALL_BOUNCE:
-			state_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.65))
-		ApexPlayer.MoveState.FATIGUE_BOUNCE:
-			state_label.add_theme_color_override("font_color", Color(0.88, 0.45, 1.0))
-		ApexPlayer.MoveState.AIR:
+		ApexPlayer.MoveType.AIR:
 			state_label.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
-		ApexPlayer.MoveState.SPRINT:
-			state_label.add_theme_color_override("font_color", Color(0.35, 0.95, 0.55))
 		_:
-			state_label.add_theme_color_override("font_color", Color(0.82, 0.85, 0.90))
+			state_label.add_theme_color_override("font_color", Color(0.35, 0.95, 0.55))
 
-	# Dynamic action prompt
-	if player.is_in_superglide_window():
-		prompt_label.text = "★ SUPERGLIDE 窗口! (跳 + 蹲)"
-		prompt_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.22))
-	elif player.active_zipline == null and player.nearby_zipline != null:
+	if player.move_type != ApexPlayer.MoveType.ZIPLINE and player.nearby_zipline != null:
 		var grabs_left := player.config.zipline_max_air_grabs - player.zipline_air_grabs
-		prompt_label.text = "[E] 搭乘滑索 (剩 %d 次空中抓取 | E+跳 = 超级跳)" % grabs_left
-		prompt_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28))
-	elif player.has_pad_double_jump and not player.is_on_floor():
-		prompt_label.text = "✦ 跳板二段跳就绪 (Space / 后滚轮)"
-		prompt_label.add_theme_color_override("font_color", Color(0.35, 1.0, 0.65))
+		prompt_label.text = "[E] 滑索 (空中剩余抓取: %d)" % grabs_left
+	elif player.air_jump_charges > 0 and player.move_type == ApexPlayer.MoveType.AIR:
+		prompt_label.text = "✦ 空中跳跃充能: %d" % player.air_jump_charges
 	else:
 		prompt_label.text = ""
 
 	lurch_bar.value = clampf(player.lurch_timer / maxf(player.config.lurch_window, 0.01), 0.0, 1.0)
 	slide_cd_bar.value = 1.0 - clampf(player.slide_cooldown / maxf(player.config.slide_cooldown_time, 0.01), 0.0, 1.0)
 	fatigue_bar.value = player.get_jump_fatigue_ratio()
-	fatigue_lbl.text = "疲劳 Lv.%d" % player.jump_fatigue_level
+	fatigue_lbl.text = "跳高 %.2fx" % player.get_jump_fatigue_multiplier()
 	climb_bar.value = clampf(player.climb_stamina, 0.0, 1.0)
 
 	var cam_str := "第三人称 (3P)" if player.is_third_person else "第一人称 (1P)"
