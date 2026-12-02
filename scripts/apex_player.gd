@@ -76,8 +76,8 @@ var slide_cooldown: float = 0.0
 var lurch_timer: float = 0.0
 var air_jump_charges: int = 0
 
-# Anti-MultiJump (Jump Fatigue)
-var jump_fatigue_level: int = 0
+# Anti-MultiJump (Single-tier Jump Fatigue: activates on 1st jump, recovers in ~0.75s grounded)
+var jump_fatigue_active: bool = false
 var jump_fatigue_timer: float = 0.0
 
 # Wall Climb state
@@ -164,6 +164,19 @@ func _ensure_mouse_action(action_name: String, button_idx: MouseButton) -> void:
 	InputMap.action_add_event(action_name, new_ev)
 
 
+func _input(event: InputEvent) -> void:
+	# Capture scroll-wheel pulses in _input so high-speed scrolling is never dropped
+	if event is InputEventMouseButton and event.pressed and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			jump_buffer_timer = config.jump_buffer_time
+			scroll_down_hud_timer = 0.14
+		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			var notches := maxi(1, roundi(event.factor))
+			scroll_forward_frames = 2
+			scroll_forward_pulses += notches
+			scroll_up_hud_timer = 0.14
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
@@ -176,18 +189,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED and event.button_index == MOUSE_BUTTON_LEFT:
 			Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 			return
-
-		# Alternate Jump: Mouse Wheel Down
-		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			jump_buffer_timer = config.jump_buffer_time
-			scroll_down_hud_timer = 0.14
-			return
-
-		# Alternate Forward: Mouse Wheel Up (generates rising-edge W input pulses)
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			scroll_forward_frames = 2
-			scroll_forward_pulses += 1
-			scroll_up_hud_timer = 0.14
+		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN or event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			return
 
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
@@ -251,7 +253,7 @@ func reset_to_spawn() -> void:
 
 
 func reset_jump_fatigue() -> void:
-	jump_fatigue_level = 0
+	jump_fatigue_active = false
 	jump_fatigue_timer = 0.0
 
 
@@ -313,7 +315,7 @@ func _physics_process(delta: float) -> void:
 		if jump_fatigue_timer > 0.0:
 			jump_fatigue_timer = maxf(0.0, jump_fatigue_timer - delta)
 			if jump_fatigue_timer <= 0.0:
-				jump_fatigue_level = 0
+				jump_fatigue_active = false
 		if move_type == MoveType.AIR:
 			_set_move_type(MoveType.GROUND)
 	else:
@@ -531,36 +533,46 @@ func _process_slide_movement(wish_dir: Vector3, delta: float) -> void:
 # PRIMITIVE 3: AIR MOVEMENT, TRUE r5 ADDITIVE VECTOR LURCH & JUMP FATIGUE
 # =============================================================================
 
+func _get_lurch_strength() -> float:
+	if lurch_timer <= 0.0 or not config or config.lurch_window <= 0.0:
+		return 0.0
+	var elapsed := config.lurch_window - lurch_timer
+	if elapsed <= config.lurch_plateau_time:
+		return 1.0
+	var decay_duration := maxf(config.lurch_window - config.lurch_plateau_time, 0.01)
+	return clampf(1.0 - (elapsed - config.lurch_plateau_time) / decay_duration, 0.0, 1.0)
+
+
 func _process_air_movement(wish_dir: Vector3, _input_vec: Vector2, delta: float) -> void:
 	velocity.y -= config.gravity * delta
 
-	# Unified r5 rising-edge additive vector Lurch
+	# Unified r5 rising-edge additive vector Lurch (0.0-0.2s at 100%, 0.2-0.4s linear decay)
 	if lurch_timer > 0.0:
-		var decay := clampf(lurch_timer / maxf(config.lurch_window, 0.01), 0.0, 1.0)
+		var strength := _get_lurch_strength()
 		var cur_keys := _sample_wasd_keys()
 
-		# Each scroll-up notch is a rising-edge W input combined with current A/D
+		# Each scroll-up notch is a discrete W press; rapid notches stack vectors losslessly up to ~90°
 		if scroll_forward_pulses > 0:
 			var strafe_x := float(cur_keys.w - cur_keys.z) # D - A
 			var pulse_dir := (global_transform.basis * Vector3(strafe_x, 0.0, -1.0)).normalized()
 			for _i in range(scroll_forward_pulses):
-				_apply_r5_lurch(pulse_dir, decay)
+				_apply_r5_lurch(pulse_dir, strength)
 
-		# Standard keyboard WASD rising edges (enables Ras-Strafe, Neo-Strafe, midair redirects)
+		# Keyboard WASD rising edges (enables Ras-Strafe, Neo-Strafe, midair redirects)
 		var w_rise := cur_keys.x == 1 and prev_keys.x == 0
 		var s_rise := cur_keys.y == 1 and prev_keys.y == 0
 		var a_rise := cur_keys.z == 1 and prev_keys.z == 0
 		var d_rise := cur_keys.w == 1 and prev_keys.w == 0
 		if (w_rise or s_rise or a_rise or d_rise) and wish_dir != Vector3.ZERO:
-			_apply_r5_lurch(wish_dir, decay)
+			_apply_r5_lurch(wish_dir, strength)
 
 	_air_accelerate(wish_dir, config.sprint_speed * speed_multiplier, config.air_accel, delta)
 
 
-func _apply_r5_lurch(lurch_dir: Vector3, decay: float) -> void:
+func _apply_r5_lurch(lurch_dir: Vector3, strength: float) -> void:
 	var horiz := Vector3(velocity.x, 0.0, velocity.z)
 	var old_speed := horiz.length()
-	var new_vel := horiz + lurch_dir * (config.lurch_impulse * decay)
+	var new_vel := horiz + lurch_dir * (config.lurch_impulse * strength)
 	var max_speed := maxf(old_speed, config.sprint_speed * speed_multiplier)
 	if new_vel.length() > max_speed:
 		new_vel = new_vel.normalized() * max_speed
@@ -569,8 +581,8 @@ func _apply_r5_lurch(lurch_dir: Vector3, decay: float) -> void:
 
 
 func _perform_ground_jump(ceiling_blocked: bool) -> void:
-	var mult_idx := mini(jump_fatigue_level, config.jump_fatigue_vel_multipliers.size() - 1)
-	var fatigue_mult := config.jump_fatigue_vel_multipliers[mult_idx] if mult_idx >= 0 else 1.0
+	var is_fatigued := jump_fatigue_active and jump_fatigue_timer > 0.0
+	var fatigue_mult := config.jump_fatigue_vel_mult if is_fatigued else 1.0
 	var posture_scale := config.crouch_jump_velocity_scale if (move_type == MoveType.SLIDE or is_crouching) else 1.0
 
 	var vy := config.jump_velocity * fatigue_mult * posture_scale * jump_multiplier
@@ -581,15 +593,14 @@ func _perform_ground_jump(ceiling_blocked: bool) -> void:
 	mantle_exit_ticks = 0
 	_set_move_type(MoveType.AIR)
 
-	var used_fatigue := jump_fatigue_level
-	var max_fatigue := maxi(config.jump_fatigue_vel_multipliers.size() - 1, 1)
-	jump_fatigue_level = mini(jump_fatigue_level + 1, max_fatigue)
+	# Single-tier fatigue arms immediately after 1st jump; recovers after ~0.75s grounded
+	jump_fatigue_active = true
 	jump_fatigue_timer = config.jump_fatigue_recovery_time
 
 	if crouch_toggled and not crouch_held and not ceiling_blocked:
 		crouch_toggled = false
 
-	jumped.emit(used_fatigue, vy)
+	jumped.emit(1 if is_fatigued else 0, vy)
 
 
 func _perform_air_jump(wish_dir: Vector3) -> void:
@@ -655,9 +666,16 @@ func _tick_wall_climb(input_vec: Vector2, wants_crouch: bool, delta: float) -> v
 		_perform_wall_jump(climb_wall_normal)
 		return
 
-	if wants_crouch or climb_stamina <= 0.0:
+	if wants_crouch:
 		_set_move_type(MoveType.AIR)
 		climb_cooldown = config.climb_cooldown_time
+		return
+
+	# Reaching end of climb stamina triggers Apex's brief climb-end small hop/pop
+	if climb_stamina <= 0.0:
+		_set_move_type(MoveType.AIR)
+		climb_cooldown = config.climb_cooldown_time
+		velocity.y = config.climb_end_hop_velocity
 		return
 
 	var current_wall := _detect_wall_normal()
@@ -755,9 +773,11 @@ func _tick_mantle(wish_dir: Vector3, input_vec: Vector2, crouch_just_requested: 
 
 	var y_t := 1.0 - pow(1.0 - progress, 3.0)
 	var xz_t := smoothstep(0.18, 1.0, progress)
+	# Signature Apex climb-top small hop arc over the ledge lip
+	var pop_arc := sin(progress * PI) * config.mantle_pop_height
 	global_position = Vector3(
 		lerpf(mantle_start_pos.x, mantle_target_pos.x, xz_t),
-		lerpf(mantle_start_pos.y, mantle_target_pos.y, y_t),
+		lerpf(mantle_start_pos.y, mantle_target_pos.y, y_t) + pop_arc,
 		lerpf(mantle_start_pos.z, mantle_target_pos.z, xz_t)
 	)
 	velocity = Vector3.ZERO
@@ -1152,10 +1172,9 @@ func _update_character_visual(delta: float) -> void:
 # =============================================================================
 
 func get_jump_fatigue_multiplier() -> float:
-	if not config or config.jump_fatigue_vel_multipliers.is_empty():
+	if not config:
 		return 1.0
-	var idx := mini(jump_fatigue_level, config.jump_fatigue_vel_multipliers.size() - 1)
-	return config.jump_fatigue_vel_multipliers[idx]
+	return config.jump_fatigue_vel_mult if (jump_fatigue_active and jump_fatigue_timer > 0.0) else 1.0
 
 
 func get_jump_fatigue_ratio() -> float:

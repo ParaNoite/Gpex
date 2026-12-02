@@ -31,17 +31,19 @@ class_name ApexMovementConfig
 @export var air_speed_cap: float = 0.76        # ~30 UPS Source air-strafe cap
 @export var coyote_time: float = 0.09
 @export var jump_buffer_time: float = 0.10
-@export var jump_fatigue_recovery_time: float = 1.15
-## Anti-MultiJump velocity multipliers (0=fresh, 1=2nd jump, 2=3rd, 3+=max)
-## Note: 7.2 * 0.72 = 5.18 m/s, which falls below climb_attach_max_vy (5.4 m/s),
-## naturally enabling standstill Fatigue Wall-Bounces without any special-case code!
-@export var jump_fatigue_vel_multipliers: PackedFloat32Array = PackedFloat32Array([1.0, 0.72, 0.58, 0.48])
+@export var jump_fatigue_recovery_time: float = 0.75 # ~750ms grounded recovery (Apex single-tier fatigue)
+## Single-tier Anti-MultiJump velocity multiplier (activates immediately after 1st jump).
+## 7.2 * 0.58 = 4.18 m/s (~34% height), immediately below climb_attach_max_vy (5.4 m/s) -> Fatigue Wall-Bounce!
+@export var jump_fatigue_vel_mult: float = 0.58
 
 @export_group("r5 Additive Vector Lurch")
-## Unified rising-edge directional impulse within post-jump window.
-## Tap-Strafe (WheelUp W), Ras-Strafe (A->S->D), and Neo-Strafe all emerge from this.
-@export var lurch_window: float = 0.45         # Post-jump lurch duration (seconds)
-@export var lurch_impulse: float = 2.6         # Peak additive horizontal impulse (m/s) at t=0
+## Unified rising-edge directional impulse within post-jump window:
+## - 0.0s .. lurch_plateau_time (0.2s): 100% full strength
+## - lurch_plateau_time .. lurch_window (0.4s): linear decay to 0%
+## Rapid scroll-up W impulses add perpendicular vectors & clamp length -> lossless ~90° turn!
+@export var lurch_window: float = 0.40         # Post-jump lurch duration (400ms)
+@export var lurch_plateau_time: float = 0.20   # First 200ms at 100% peak lurch strength
+@export var lurch_impulse: float = 4.2         # Peak additive horizontal impulse (m/s) per rising edge
 
 @export_group("r5 Slide & Slope Physics")
 @export var slide_min_entry_speed: float = 6.3 # ~248 UPS (below this -> normal crouch friction = Dead Slide)
@@ -68,15 +70,17 @@ class_name ApexMovementConfig
 @export var climb_detect_distance: float = 0.62
 @export var climb_facing_dot: float = 0.35
 @export var climb_cooldown_time: float = 0.18
+@export var climb_end_hop_velocity: float = 3.1 # Brief small hop/pop at the end of climb stamina
 @export var wall_jump_normal_impulse: float = 6.6
 @export var wall_jump_up_velocity: float = 7.3
 
 @export_group("r5 Mantle Transition")
 ## At the exact end of Mantle, the engine briefly carries mantle_exit_speed for
-## mantle_exit_transition_ticks (~2-3 ticks at 120Hz = ~16-25ms) before ground
+## mantle_exit_transition_ticks (~4 ticks at 120Hz = ~33ms) before ground
 ## friction clamps it. Pressing Crouch + Jump during those ticks naturally triggers
 ## Slide Boost + Jump = emergent Superglide!
-@export var mantle_duration: float = 0.26
+@export var mantle_duration: float = 0.24
+@export var mantle_pop_height: float = 0.26    # Signature brief upward hop arc over the ledge lip
 @export var mantle_max_ledge_height: float = 1.85
 @export var mantle_min_ledge_height: float = 0.55
 @export var mantle_exit_speed: float = 10.2

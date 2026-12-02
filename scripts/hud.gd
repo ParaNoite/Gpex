@@ -322,10 +322,10 @@ func _process(_delta: float) -> void:
 	else:
 		prompt_label.text = ""
 
-	lurch_bar.value = clampf(player.lurch_timer / maxf(player.config.lurch_window, 0.01), 0.0, 1.0)
+	lurch_bar.value = player._get_lurch_strength()
 	slide_cd_bar.value = 1.0 - clampf(player.slide_cooldown / maxf(player.config.slide_cooldown_time, 0.01), 0.0, 1.0)
 	fatigue_bar.value = player.get_jump_fatigue_ratio()
-	fatigue_lbl.text = "跳高 %.2fx" % player.get_jump_fatigue_multiplier()
+	fatigue_lbl.text = "疲劳 %.2fx" % player.get_jump_fatigue_multiplier()
 	climb_bar.value = clampf(player.climb_stamina, 0.0, 1.0)
 
 	var cam_str := "第三人称 (3P)" if player.is_third_person else "第一人称 (1P)"
