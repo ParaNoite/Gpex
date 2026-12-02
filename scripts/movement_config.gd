@@ -65,6 +65,41 @@ class_name ApexMovementConfig
 @export var wall_bounce_cooldown_time: float = 0.25
 @export var wall_detect_distance: float = 0.72
 
+@export_group("Wall Climb & Mantle")
+@export var climb_speed: float = 4.9             # Initial vertical climb speed (m/s)
+@export var climb_min_speed: float = 1.4         # Slowdown near max climb stamina
+@export var climb_strafe_speed: float = 2.2      # Sideways wall-crawl speed
+@export var climb_max_duration: float = 1.15     # ~4.2m total vertical climb height
+@export var climb_detect_distance: float = 0.68
+@export var climb_facing_dot: float = 0.50       # Must face within ~60 deg of wall
+@export var climb_cooldown_time: float = 0.20
+@export var mantle_duration: float = 0.26        # Time to pull up onto ledge
+@export var mantle_max_ledge_height: float = 1.85
+@export var mantle_min_ledge_height: float = 0.55
+
+@export_group("Superglide (SG)")
+@export var superglide_mantle_progress_start: float = 0.70  # Window opens near end of mantle
+@export var superglide_post_window: float = 0.11            # Grace window right after mantle completes
+@export var superglide_sync_window: float = 0.085           # Max delta between Jump and Crouch inputs
+@export var superglide_speed: float = 13.8                  # ~543 UPS directional SG burst!
+@export var superglide_up_velocity: float = 5.1             # Signature low, fast Apex SG arc
+@export var superglide_slide_cooldown: float = 2.2          # Longer post-SG slide cooldown (authentic Apex)
+
+@export_group("Zipline & Superjump")
+@export var zipline_speed: float = 11.5                     # ~453 UPS zip travel speed
+@export var zipline_jump_up: float = 7.6                    # Standard zipline jump
+@export var zipline_superjump_window: float = 0.16          # Jump shortly after E attach -> Superjump!
+@export var zipline_superjump_up: float = 11.4              # High Apex Zipline Superjump vertical pop
+@export var zipline_superjump_horiz_boost: float = 8.2      # Minimum horizontal carry on superjump
+@export var zipline_max_air_grabs: int = 3                  # Apex 3-grab mid-air anti-dance limit
+@export var zipline_regrab_cooldown: float = 0.22
+@export var zipline_lurch_window: float = 0.55
+
+@export_group("Jump Pad Double Jump")
+@export var double_jump_up: float = 8.4
+@export var double_jump_min_horiz_speed: float = 10.5
+@export var double_jump_lurch_window: float = 0.55
+
 @export_group("Collider & Posture")
 @export var stand_height: float = 1.8
 @export var crouch_height: float = 1.0

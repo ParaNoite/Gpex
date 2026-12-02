@@ -2,18 +2,27 @@ extends CharacterBody3D
 class_name ApexPlayer
 
 ## Apex Legends (Modified Source / r5) Modular FPS Movement Controller
-## Supports:
-## - Strict Apex flat-ground slide friction, downhill slope acceleration, and Dead Slide penalty
-## - Apex Jump Fatigue (Anti-MultiJump) height scaling, grounded recovery, and Fatigue Wall-Bounce
-## - Calibrated Apex air acceleration, fatigued b-hop speed bleed, and 0.45s Lurch / Tap-Strafing
-## - Controls: WASD + WheelUp forward, Space + WheelDown jump, C toggle crouch, Ctrl hold crouch
-## - Modular config (ApexMovementConfig) + runtime modifiers & signals for future combat/abilities
+## Full Apex Movement Suite:
+## - Ground/Air Source physics, strict Apex flat-ground slide friction & Dead Slide
+## - Jump Fatigue (Anti-MultiJump) & Standstill Fatigue Wall-Bounce
+## - Wall Climb (with stamina & sideways crawl) + Ledge Mantle & Mantle Cancel
+## - Directional Superglide (SG) + Superglide Tap-Strafe
+## - Zipline riding + Zipline Superjump + Elite Jump + Mantle Jump (3-grab midair cap)
+## - Jump-Pad Double Jump (with Lurch refresh for 180° double-jump Tap-Strafe)
+## - 0.45s Lurch window (WheelUp Tap-Strafe, Ras-Strafe, Neo-Strafe)
+## - Modular ApexMovementConfig Resource + runtime modifiers & signals
 
 signal jumped(fatigue_level: int, jump_multiplier: float)
+signal double_jumped
 signal landed(impact_speed: float)
 signal slide_started(boosted: bool)
 signal dead_slide_triggered
 signal wall_bounced(is_fatigue_bounce: bool)
+signal climb_started
+signal mantle_started
+signal superglided(direction: Vector3)
+signal zipline_attached(zipline: ApexZipline)
+signal zipline_detached(is_superjump: bool)
 
 enum MoveState {
 	IDLE,
@@ -23,6 +32,12 @@ enum MoveState {
 	SLIDE,
 	DEAD_SLIDE,
 	AIR,
+	CLIMB,
+	MANTLE,
+	SUPERGLIDE,
+	ZIPLINE,
+	SUPERJUMP,
+	DOUBLE_JUMP,
 	WALL_BOUNCE,
 	FATIGUE_BOUNCE,
 }
@@ -81,7 +96,38 @@ var last_wall_bounce_was_fatigue: bool = false
 var jump_fatigue_level: int = 0
 var jump_fatigue_timer: float = 0.0
 
-# Scroll-wheel & input pulse tracking (for authentic b-hop + tap-strafe)
+# Wall Climb & Mantle & Superglide
+var is_climbing: bool = false
+var climb_wall_normal: Vector3 = Vector3.ZERO
+var climb_stamina: float = 1.0
+var climb_cooldown: float = 0.0
+
+var is_mantling: bool = false
+var mantle_start_pos: Vector3 = Vector3.ZERO
+var mantle_target_pos: Vector3 = Vector3.ZERO
+var mantle_elapsed: float = 0.0
+var mantle_wall_normal: Vector3 = Vector3.ZERO
+
+var superglide_post_timer: float = 0.0
+var superglide_state_timer: float = 0.0
+var sg_jump_timer: float = 0.0
+var sg_crouch_timer: float = 0.0
+
+# Zipline & Superjump
+var active_zipline: ApexZipline = null
+var nearby_zipline: ApexZipline = null
+var zipline_t: float = 0.0
+var zipline_dir: float = 1.0
+var zipline_attach_timer: float = 0.0
+var zipline_air_grabs: int = 0
+var zipline_regrab_cooldown: float = 0.0
+var superjump_state_timer: float = 0.0
+
+# Jump-Pad Double Jump
+var has_pad_double_jump: bool = false
+var double_jump_state_timer: float = 0.0
+
+# Scroll-wheel & input pulse tracking
 var scroll_forward_frames: int = 0
 var scroll_forward_pulses: int = 0
 var scroll_up_hud_timer: float = 0.0
@@ -115,6 +161,7 @@ func _ensure_input_actions() -> void:
 	_ensure_key_action("crouch_toggle", KEY_C)
 	_ensure_key_action("crouch_hold", KEY_CTRL)
 	_ensure_key_action("sprint", KEY_SHIFT)
+	_ensure_key_action("interact", KEY_E)
 	_ensure_key_action("toggle_camera", KEY_V)
 	_ensure_key_action("reset_position", KEY_R)
 	_ensure_key_action("toggle_autosprint", KEY_F1)
@@ -159,6 +206,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Alternate Jump: Mouse Wheel Down (鼠标后滚轮跳)
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			jump_buffer_timer = config.jump_buffer_time
+			sg_jump_timer = config.superglide_sync_window
 			scroll_down_hud_timer = 0.14
 			return
 
@@ -179,9 +227,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	# Discrete action presses
 	if event.is_action_pressed("jump"):
 		jump_buffer_timer = config.jump_buffer_time
+		sg_jump_timer = config.superglide_sync_window
 
 	if event.is_action_pressed("crouch_toggle"):
 		crouch_toggled = not crouch_toggled
+		sg_crouch_timer = config.superglide_sync_window
+
+	if event.is_action_pressed("crouch_hold"):
+		sg_crouch_timer = config.superglide_sync_window
+
+	if event.is_action_pressed("interact"):
+		_try_interact_zipline()
 
 	if event.is_action_pressed("toggle_camera"):
 		is_third_person = not is_third_person
@@ -205,12 +261,24 @@ func reset_to_spawn() -> void:
 	global_transform = spawn_transform
 	velocity = Vector3.ZERO
 	is_sliding = false
+	is_climbing = false
+	is_mantling = false
+	active_zipline = null
 	crouch_toggled = false
 	was_crouch_requested = false
 	slide_cooldown = 0.0
 	dead_slide_feedback_timer = 0.0
 	lurch_timer = 0.0
 	wall_bounce_state_timer = 0.0
+	superglide_post_timer = 0.0
+	superglide_state_timer = 0.0
+	superjump_state_timer = 0.0
+	double_jump_state_timer = 0.0
+	has_pad_double_jump = false
+	climb_stamina = 1.0
+	climb_cooldown = 0.0
+	zipline_air_grabs = 0
+	zipline_regrab_cooldown = 0.0
 	reset_jump_fatigue()
 
 
@@ -219,17 +287,22 @@ func reset_jump_fatigue() -> void:
 	jump_fatigue_timer = 0.0
 
 
-func launch(launch_velocity: Vector3, bonus_lurch_window: float = 0.65) -> void:
+func launch(launch_velocity: Vector3, bonus_lurch_window: float = 0.65, grant_double_jump: bool = false) -> void:
 	velocity = launch_velocity
 	is_sliding = false
+	is_climbing = false
+	is_mantling = false
+	active_zipline = null
 	crouch_toggled = false
 	lurch_timer = bonus_lurch_window
 	coyote_timer = 0.0
+	has_pad_double_jump = grant_double_jump
 	reset_jump_fatigue()
 
 
 func _physics_process(delta: float) -> void:
 	_tick_timers(delta)
+	nearby_zipline = _find_nearest_zipline()
 
 	var input_vec := _get_move_input()
 	var wish_dir := (global_transform.basis * Vector3(input_vec.x, 0.0, input_vec.y)).normalized()
@@ -239,18 +312,67 @@ func _physics_process(delta: float) -> void:
 	var crouch_just_requested := wants_crouch and not was_crouch_requested
 	var ceiling_blocked := _is_ceiling_blocked()
 
+	# 1. Active Zipline mode
+	if active_zipline != null:
+		_process_zipline(wish_dir, wants_crouch, crouch_just_requested, delta)
+		was_crouch_requested = wants_crouch
+		_consume_scroll_pulses()
+		_update_collider_and_camera(input_vec, delta)
+		_update_move_state(false)
+		_update_character_visual(delta)
+		return
+
+	# 2. Active Mantle mode (with Superglide window & Mantle Cancel)
+	if is_mantling:
+		_process_mantle(wish_dir, input_vec, crouch_just_requested, delta)
+		was_crouch_requested = wants_crouch
+		_consume_scroll_pulses()
+		_update_collider_and_camera(input_vec, delta)
+		_update_move_state(false)
+		_update_character_visual(delta)
+		return
+
+	# Check post-mantle Superglide grace window right after mantle completes
+	if superglide_post_timer > 0.0 and sg_jump_timer > 0.0 and sg_crouch_timer > 0.0:
+		_perform_superglide(wish_dir)
+		was_crouch_requested = wants_crouch
+		_consume_scroll_pulses()
+		floor_snap_length = 0.0
+		move_and_slide()
+		was_on_floor = is_on_floor()
+		_update_collider_and_camera(input_vec, delta)
+		_update_move_state(false)
+		_update_character_visual(delta)
+		return
+
+	# 3. Active Wall Climb mode
+	if is_climbing:
+		_process_climb(wish_dir, input_vec, wants_crouch, delta)
+		was_crouch_requested = wants_crouch
+		_consume_scroll_pulses()
+		floor_snap_length = 0.0
+		move_and_slide()
+		was_on_floor = is_on_floor()
+		_update_collider_and_camera(input_vec, delta)
+		_update_move_state(false)
+		_update_character_visual(delta)
+		return
+
+	# 4. Standard Ground / Slide / Air movement
 	var on_floor := is_on_floor()
 	if on_floor and not was_on_floor:
 		landed.emit(absf(velocity.y))
 	if on_floor:
 		coyote_timer = config.coyote_time
-		# Apex Jump Fatigue recovers while grounded without jumping
+		climb_stamina = 1.0
+		zipline_air_grabs = 0
+		has_pad_double_jump = false
 		if jump_fatigue_timer > 0.0:
 			jump_fatigue_timer = maxf(0.0, jump_fatigue_timer - delta)
 			if jump_fatigue_timer <= 0.0:
 				jump_fatigue_level = 0
 
-	# Check jump / wall-bounce BEFORE ground friction so valid b-hops don't get stuck
+	# Check jump / wall-bounce / jump-pad double jump BEFORE ground friction
 	var jumped_this_frame := false
 	if jump_buffer_timer > 0.0:
 		if on_floor or coyote_timer > 0.0:
@@ -262,6 +384,28 @@ func _physics_process(delta: float) -> void:
 			if wall_normal != Vector3.ZERO and _can_wall_bounce():
 				_perform_wall_bounce(wall_normal)
 				jumped_this_frame = true
+			elif has_pad_double_jump:
+				_perform_double_jump(wish_dir)
+				jumped_this_frame = true
+		elif has_pad_double_jump:
+			_perform_double_jump(wish_dir)
+			jumped_this_frame = true
+
+	# Check airborne Wall Climb / Direct Ledge Mantle entry when pressing forward into a wall
+	if not on_floor and not jumped_this_frame and input_vec.y < -0.25 and climb_cooldown <= 0.0 and wall_bounce_cooldown <= 0.12:
+		var front_wall := _detect_climbable_wall()
+		if front_wall != Vector3.ZERO:
+			var ledge_pos := _detect_ledge_for_mantle(front_wall)
+			if ledge_pos != Vector3.INF:
+				_start_mantle(ledge_pos, front_wall)
+				was_crouch_requested = wants_crouch
+				_consume_scroll_pulses()
+				return
+			elif climb_stamina > 0.08:
+				_start_climb(front_wall)
+				was_crouch_requested = wants_crouch
+				_consume_scroll_pulses()
+				return
 
 	# Update crouch & Apex slide / dead-slide states
 	_update_crouch_and_slide_state(on_floor, wants_crouch, crouch_just_requested, ceiling_blocked, wish_dir)
@@ -277,10 +421,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_process_air_movement(wish_dir, input_vec, delta)
 
-	# Consume scroll-wheel forward pulse counters
-	if scroll_forward_frames > 0:
-		scroll_forward_frames -= 1
-	scroll_forward_pulses = 0
+	_consume_scroll_pulses()
 
 	# Move character with Source-friendly floor snapping
 	floor_snap_length = 0.0 if jumped_this_frame else 0.25
@@ -293,6 +434,12 @@ func _physics_process(delta: float) -> void:
 	_update_collider_and_camera(input_vec, delta)
 	_update_move_state(on_floor)
 	_update_character_visual(delta)
+
+
+func _consume_scroll_pulses() -> void:
+	if scroll_forward_frames > 0:
+		scroll_forward_frames -= 1
+	scroll_forward_pulses = 0
 
 
 func _tick_timers(delta: float) -> void:
@@ -310,11 +457,395 @@ func _tick_timers(delta: float) -> void:
 		wall_bounce_cooldown = maxf(0.0, wall_bounce_cooldown - delta)
 	if wall_bounce_state_timer > 0.0:
 		wall_bounce_state_timer = maxf(0.0, wall_bounce_state_timer - delta)
+	if climb_cooldown > 0.0:
+		climb_cooldown = maxf(0.0, climb_cooldown - delta)
+	if superglide_post_timer > 0.0:
+		superglide_post_timer = maxf(0.0, superglide_post_timer - delta)
+	if superglide_state_timer > 0.0:
+		superglide_state_timer = maxf(0.0, superglide_state_timer - delta)
+	if sg_jump_timer > 0.0:
+		sg_jump_timer = maxf(0.0, sg_jump_timer - delta)
+	if sg_crouch_timer > 0.0:
+		sg_crouch_timer = maxf(0.0, sg_crouch_timer - delta)
+	if zipline_regrab_cooldown > 0.0:
+		zipline_regrab_cooldown = maxf(0.0, zipline_regrab_cooldown - delta)
+	if superjump_state_timer > 0.0:
+		superjump_state_timer = maxf(0.0, superjump_state_timer - delta)
+	if double_jump_state_timer > 0.0:
+		double_jump_state_timer = maxf(0.0, double_jump_state_timer - delta)
 	if scroll_up_hud_timer > 0.0:
 		scroll_up_hud_timer = maxf(0.0, scroll_up_hud_timer - delta)
 	if scroll_down_hud_timer > 0.0:
 		scroll_down_hud_timer = maxf(0.0, scroll_down_hud_timer - delta)
 
+
+# =============================================================================
+# WALL CLIMB, MANTLE & SUPERGLIDE
+# =============================================================================
+
+func _detect_climbable_wall() -> Vector3:
+	var forward := -global_transform.basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
+	if forward == Vector3.ZERO:
+		return Vector3.ZERO
+
+	var space_state := get_world_3d().direct_space_state
+	var origin := global_position + Vector3(0.0, 0.95, 0.0)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * config.climb_detect_distance)
+	query.exclude = [get_rid()]
+	var result := space_state.intersect_ray(query)
+	if not result:
+		return Vector3.ZERO
+
+	var n: Vector3 = result.normal
+	if absf(n.y) > 0.25:
+		return Vector3.ZERO
+	var flat_n := Vector3(n.x, 0.0, n.z).normalized()
+	if forward.dot(-flat_n) < config.climb_facing_dot:
+		return Vector3.ZERO
+	return flat_n
+
+
+func _detect_ledge_for_mantle(wall_normal: Vector3) -> Vector3:
+	var probe_dir := -wall_normal
+	var space_state := get_world_3d().direct_space_state
+
+	# 1. Confirm wall exists around waist/chest height
+	var waist_origin := global_position + Vector3(0.0, 0.72, 0.0)
+	var waist_query := PhysicsRayQueryParameters3D.create(waist_origin, waist_origin + probe_dir * 0.85)
+	waist_query.exclude = [get_rid()]
+	var wall_hit := space_state.intersect_ray(waist_query)
+	if not wall_hit:
+		return Vector3.INF
+
+	# 2. Confirm open air above ledge at head height
+	var head_origin := global_position + Vector3(0.0, 1.75, 0.0)
+	var head_query := PhysicsRayQueryParameters3D.create(head_origin, head_origin + probe_dir * 0.90)
+	head_query.exclude = [get_rid()]
+	if space_state.intersect_ray(head_query):
+		return Vector3.INF
+
+	# 3. Raycast downward onto the top of the ledge
+	var top_probe_xz: Vector3 = wall_hit.position + probe_dir * 0.36
+	var down_start := Vector3(top_probe_xz.x, global_position.y + config.mantle_max_ledge_height + 0.15, top_probe_xz.z)
+	var down_end := Vector3(top_probe_xz.x, global_position.y + config.mantle_min_ledge_height - 0.1, top_probe_xz.z)
+	var down_query := PhysicsRayQueryParameters3D.create(down_start, down_end)
+	down_query.exclude = [get_rid()]
+	var top_hit := space_state.intersect_ray(down_query)
+	if not top_hit or top_hit.normal.y < 0.75:
+		return Vector3.INF
+
+	var dy: float = top_hit.position.y - global_position.y
+	if dy < config.mantle_min_ledge_height or dy > config.mantle_max_ledge_height:
+		return Vector3.INF
+
+	# 4. Ensure enough headroom above the ledge to stand/crouch
+	var stand_check_start: Vector3 = top_hit.position + Vector3(0.0, 0.15, 0.0)
+	var stand_check_end: Vector3 = top_hit.position + Vector3(0.0, 1.45, 0.0)
+	var stand_query := PhysicsRayQueryParameters3D.create(stand_check_start, stand_check_end)
+	stand_query.exclude = [get_rid()]
+	if space_state.intersect_ray(stand_query):
+		return Vector3.INF
+
+	return top_hit.position + Vector3(0.0, 0.04, 0.0)
+
+
+func _start_climb(wall_normal: Vector3) -> void:
+	is_climbing = true
+	is_sliding = false
+	is_crouching = false
+	crouch_toggled = false
+	climb_wall_normal = wall_normal
+	# Authentic Apex: climbing resets jump fatigue and slide cooldown!
+	reset_jump_fatigue()
+	slide_cooldown = 0.0
+	climb_started.emit()
+
+
+func _process_climb(_wish_dir: Vector3, input_vec: Vector2, wants_crouch: bool, delta: float) -> void:
+	# Jump while climbing -> Climb-Cancel Wall-Bounce!
+	if jump_buffer_timer > 0.0:
+		is_climbing = false
+		climb_cooldown = config.climb_cooldown_time
+		_perform_wall_bounce(climb_wall_normal)
+		return
+
+	# Release forward or press crouch -> detach cleanly
+	if input_vec.y >= -0.15 or wants_crouch or climb_stamina <= 0.0:
+		is_climbing = false
+		climb_cooldown = config.climb_cooldown_time
+		return
+
+	# Re-verify wall in front
+	var current_wall := _detect_climbable_wall()
+	if current_wall == Vector3.ZERO:
+		# Check if we just climbed past the top edge -> Mantle!
+		var ledge_pos := _detect_ledge_for_mantle(climb_wall_normal)
+		if ledge_pos != Vector3.INF:
+			_start_mantle(ledge_pos, climb_wall_normal)
+			return
+		is_climbing = false
+		climb_cooldown = config.climb_cooldown_time
+		return
+
+	climb_wall_normal = current_wall
+
+	# Check for top ledge while climbing
+	var top_ledge := _detect_ledge_for_mantle(climb_wall_normal)
+	if top_ledge != Vector3.INF:
+		_start_mantle(top_ledge, climb_wall_normal)
+		return
+
+	# Drain climb stamina and compute Apex ease-out climb speed
+	climb_stamina = maxf(0.0, climb_stamina - delta / maxf(config.climb_max_duration, 0.1))
+	var up_speed := lerpf(config.climb_min_speed, config.climb_speed, climb_stamina)
+
+	# Allow sideways wall-crawl along wall tangent
+	var wall_right := Vector3.UP.cross(climb_wall_normal).normalized()
+	var strafe_vel := wall_right * (input_vec.x * config.climb_strafe_speed)
+	# Gentle push into wall to stay adhered
+	var adhere := -climb_wall_normal * 1.6
+	velocity = Vector3(strafe_vel.x + adhere.x, up_speed, strafe_vel.z + adhere.z)
+
+
+func _start_mantle(target_pos: Vector3, wall_normal: Vector3) -> void:
+	is_climbing = false
+	is_mantling = true
+	is_sliding = false
+	is_crouching = false
+	crouch_toggled = false
+	mantle_start_pos = global_position
+	mantle_target_pos = target_pos
+	mantle_wall_normal = wall_normal
+	mantle_elapsed = 0.0
+	velocity = Vector3.ZERO
+	reset_jump_fatigue()
+	slide_cooldown = 0.0
+	mantle_started.emit()
+
+
+func _process_mantle(wish_dir: Vector3, input_vec: Vector2, crouch_just_requested: bool, delta: float) -> void:
+	mantle_elapsed += delta
+	var duration := maxf(config.mantle_duration, 0.05)
+	var progress := clampf(mantle_elapsed / duration, 0.0, 1.0)
+
+	# 1. Superglide check in the final mantle window (Jump + Crouch synced!)
+	if progress >= config.superglide_mantle_progress_start:
+		if sg_jump_timer > 0.0 and sg_crouch_timer > 0.0:
+			global_position = mantle_target_pos
+			_perform_superglide(wish_dir)
+			return
+	else:
+		# 2. Early Mantle Cancel (press S or Crouch before SG window) -> enables Mantle Jump!
+		if input_vec.y > 0.5 or crouch_just_requested:
+			is_mantling = false
+			climb_cooldown = config.climb_cooldown_time
+			velocity = mantle_wall_normal * 2.2 + Vector3(0.0, -1.0, 0.0)
+			return
+
+	# Smooth vertical-first arc onto the ledge so collider never snags the corner
+	var y_t := 1.0 - pow(1.0 - progress, 3.0)
+	var xz_t := smoothstep(0.18, 1.0, progress)
+	global_position = Vector3(
+		lerpf(mantle_start_pos.x, mantle_target_pos.x, xz_t),
+		lerpf(mantle_start_pos.y, mantle_target_pos.y, y_t),
+		lerpf(mantle_start_pos.z, mantle_target_pos.z, xz_t)
+	)
+	velocity = Vector3.ZERO
+
+	if progress >= 1.0:
+		is_mantling = false
+		global_position = mantle_target_pos
+		superglide_post_timer = config.superglide_post_window
+		# Carry gentle forward momentum onto the platform
+		var forward := -mantle_wall_normal
+		velocity = forward * (config.walk_speed * 0.65)
+
+
+func _perform_superglide(wish_dir: Vector3) -> void:
+	is_mantling = false
+	is_climbing = false
+	is_sliding = false
+	superglide_post_timer = 0.0
+	sg_jump_timer = 0.0
+	sg_crouch_timer = 0.0
+	jump_buffer_timer = 0.0
+	coyote_timer = 0.0
+
+	# Directional Superglide: follows WASD input (forward, sideways, or diagonal!)
+	var sg_dir := wish_dir
+	if sg_dir == Vector3.ZERO:
+		sg_dir = -global_transform.basis.z
+		sg_dir.y = 0.0
+		sg_dir = sg_dir.normalized()
+
+	var sg_speed := config.superglide_speed * speed_multiplier
+	velocity = Vector3(sg_dir.x * sg_speed, config.superglide_up_velocity * jump_multiplier, sg_dir.z * sg_speed)
+
+	lurch_timer = config.lurch_window
+	slide_cooldown = config.superglide_slide_cooldown
+	superglide_state_timer = 0.55
+	crouch_toggled = false
+	reset_jump_fatigue()
+
+	superglided.emit(sg_dir)
+
+
+# =============================================================================
+# ZIPLINE, SUPERJUMP & ELITE JUMP
+# =============================================================================
+
+func _find_nearest_zipline() -> ApexZipline:
+	var best: ApexZipline = null
+	var best_dist := INF
+	var check_pos := global_position + Vector3(0.0, 1.0, 0.0)
+	for node in get_tree().get_nodes_in_group("apex_ziplines"):
+		var zip := node as ApexZipline
+		if not zip:
+			continue
+		var d := zip.get_distance_to_point(check_pos)
+		if d <= zip.interact_radius and d < best_dist:
+			best_dist = d
+			best = zip
+	return best
+
+
+func _try_interact_zipline() -> void:
+	if active_zipline != null:
+		_detach_zipline(false, false, Vector3.ZERO)
+		return
+	if zipline_regrab_cooldown > 0.0:
+		return
+	if not is_on_floor() and zipline_air_grabs >= config.zipline_max_air_grabs:
+		return
+
+	var zip := _find_nearest_zipline()
+	if not zip:
+		return
+
+	active_zipline = zip
+	is_climbing = false
+	is_mantling = false
+	is_sliding = false
+	is_crouching = false
+	crouch_toggled = false
+	zipline_attach_timer = 0.0
+	if not is_on_floor():
+		zipline_air_grabs += 1
+	reset_jump_fatigue()
+	slide_cooldown = 0.0
+
+	var check_pos := global_position + Vector3(0.0, 1.0, 0.0)
+	zipline_t = zip.get_closest_t(check_pos)
+
+	# Choose travel direction based on camera look direction
+	var cam_fwd := -fp_camera.global_transform.basis.z
+	var zip_dir := zip.get_direction()
+	if zip.is_vertical():
+		# For vertical shafts: looking up (or near ends) determines up vs down
+		if zipline_t < 0.12:
+			zipline_dir = 1.0
+		elif zipline_t > 0.88:
+			zipline_dir = -1.0
+		else:
+			zipline_dir = 1.0 if cam_fwd.dot(zip_dir) >= -0.15 else -1.0
+	else:
+		zipline_dir = 1.0 if cam_fwd.dot(zip_dir) >= 0.0 else -1.0
+
+	zipline_attached.emit(zip)
+
+
+func _process_zipline(wish_dir: Vector3, _wants_crouch: bool, crouch_just_requested: bool, delta: float) -> void:
+	zipline_attach_timer += delta
+
+	# Jump off zipline -> Superjump if within early attach window!
+	if jump_buffer_timer > 0.0:
+		var is_superjump := zipline_attach_timer <= config.zipline_superjump_window
+		_detach_zipline(true, is_superjump, wish_dir)
+		return
+
+	# Crouch press -> clean drop off zipline
+	if crouch_just_requested:
+		_detach_zipline(false, false, wish_dir)
+		return
+
+	var zip_len := active_zipline.get_length()
+	var dt := (config.zipline_speed / zip_len) * delta * zipline_dir
+	zipline_t += dt
+
+	var cable_pos := active_zipline.get_point_at_t(zipline_t)
+	var target_pos := cable_pos - Vector3(0.0, 1.35, 0.0)
+	global_position = global_position.lerp(target_pos, clampf(22.0 * delta, 0.0, 1.0))
+	velocity = active_zipline.get_direction() * (config.zipline_speed * zipline_dir)
+
+	# Reached end of zipline -> dismount smoothly with momentum
+	if zipline_t >= 1.0 or zipline_t <= 0.0:
+		var exit_vel := velocity
+		if active_zipline.is_vertical() and zipline_dir > 0.0:
+			var fwd := -global_transform.basis.z
+			fwd.y = 0.0
+			exit_vel = fwd.normalized() * 4.5 + Vector3(0.0, 6.2, 0.0)
+		active_zipline = null
+		zipline_regrab_cooldown = config.zipline_regrab_cooldown
+		velocity = exit_vel
+		lurch_timer = config.lurch_window
+		zipline_detached.emit(false)
+
+
+func _detach_zipline(did_jump: bool, is_superjump: bool, wish_dir: Vector3) -> void:
+	var zip_vel := velocity
+	active_zipline = null
+	zipline_regrab_cooldown = config.zipline_regrab_cooldown
+	jump_buffer_timer = 0.0
+	coyote_timer = 0.0
+
+	if did_jump:
+		var horiz := Vector3(zip_vel.x, 0.0, zip_vel.z)
+		var launch_dir := wish_dir
+		if launch_dir == Vector3.ZERO:
+			launch_dir = horiz.normalized() if horiz.length() > 0.5 else (-global_transform.basis.z)
+			launch_dir.y = 0.0
+			launch_dir = launch_dir.normalized()
+
+		if is_superjump:
+			var carry_speed := maxf(horiz.length(), config.zipline_superjump_horiz_boost)
+			velocity = Vector3(launch_dir.x * carry_speed, config.zipline_superjump_up * jump_multiplier, launch_dir.z * carry_speed)
+			lurch_timer = config.zipline_lurch_window
+			superjump_state_timer = 0.50
+		else:
+			var carry_speed := maxf(horiz.length(), config.sprint_speed * 0.9)
+			velocity = Vector3(launch_dir.x * carry_speed, config.zipline_jump_up * jump_multiplier, launch_dir.z * carry_speed)
+			lurch_timer = config.lurch_window
+	else:
+		velocity = zip_vel * 0.65
+
+	zipline_detached.emit(is_superjump)
+
+
+# =============================================================================
+# JUMP-PAD DOUBLE JUMP
+# =============================================================================
+
+func _perform_double_jump(wish_dir: Vector3) -> void:
+	has_pad_double_jump = false
+	jump_buffer_timer = 0.0
+	double_jump_state_timer = 0.45
+	lurch_timer = config.double_jump_lurch_window
+
+	var horiz := Vector3(velocity.x, 0.0, velocity.z)
+	var speed := maxf(horiz.length(), config.double_jump_min_horiz_speed)
+	var dir := wish_dir if wish_dir != Vector3.ZERO else (horiz.normalized() if horiz.length() > 0.2 else -global_transform.basis.z)
+	dir.y = 0.0
+	dir = dir.normalized()
+
+	velocity = Vector3(dir.x * speed, config.double_jump_up * jump_multiplier, dir.z * speed)
+	double_jumped.emit()
+
+
+# =============================================================================
+# CORE APEX GROUND, SLIDE, AIR, JUMP FATIGUE & WALL BOUNCE
+# =============================================================================
 
 func _update_crouch_and_slide_state(
 	on_floor: bool,
@@ -337,10 +868,8 @@ func _update_crouch_and_slide_state(
 					if fast_enough and slide_cooldown <= 0.0:
 						_start_slide(wish_dir, true)
 					elif on_downhill and horiz_speed >= config.slide_exit_speed * 1.15:
-						# Downhill slope lets you slide without flat boost even if on cooldown
 						_start_slide(wish_dir, false)
 					elif horiz_speed >= config.walk_speed * 0.95:
-						# Dead Slide! Trying to slide on cooldown or below sprint threshold kills momentum
 						dead_slide_feedback_timer = 0.55
 						dead_slide_triggered.emit()
 			else:
@@ -411,18 +940,16 @@ func _start_slide(wish_dir: Vector3, grant_boost: bool) -> void:
 
 
 func _process_slide_movement(wish_dir: Vector3, delta: float) -> void:
-	# Apex slide friction: high on flat ground (~0.85s decay), low when sliding downhill, harsh uphill
 	var downhill_factor := _get_slope_downhill_factor()
 	var effective_friction := config.slide_flat_friction
 	if downhill_factor > 0.05:
-		var downhill_t := clampf(downhill_factor / 0.34, 0.0, 1.0) # ~20 deg slope -> 1.0
+		var downhill_t := clampf(downhill_factor / 0.34, 0.0, 1.0)
 		effective_friction = lerpf(config.slide_flat_friction, config.slide_downhill_friction, downhill_t)
 	elif downhill_factor < -0.05:
 		effective_friction = config.slide_flat_friction * config.slide_uphill_friction_mult
 
 	_apply_friction(effective_friction, delta)
 
-	# Extra flat-ground / uphill linear drag so flat slides don't skate like Titanfall 2
 	if downhill_factor <= 0.05:
 		var horiz_vel_drag := Vector3(velocity.x, 0.0, velocity.z)
 		var spd := horiz_vel_drag.length()
@@ -431,7 +958,6 @@ func _process_slide_movement(wish_dir: Vector3, delta: float) -> void:
 			velocity.x = horiz_vel_drag.x * (new_spd / spd)
 			velocity.z = horiz_vel_drag.z * (new_spd / spd)
 
-	# Slope gravity projection (downhill accelerates, uphill decelerates)
 	var floor_normal := get_floor_normal()
 	if floor_normal != Vector3.ZERO and floor_normal.y < 0.995:
 		var slope_gravity := Vector3(0.0, -config.slide_slope_accel, 0.0)
@@ -439,7 +965,6 @@ func _process_slide_movement(wish_dir: Vector3, delta: float) -> void:
 		velocity.x += slope_dir.x * delta
 		velocity.z += slope_dir.z * delta
 
-	# Lateral-only steering while sliding (cannot gain forward speed on flat ground by holding W)
 	if wish_dir != Vector3.ZERO:
 		var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
 		var speed := horiz_vel.length()
@@ -450,14 +975,12 @@ func _process_slide_movement(wish_dir: Vector3, delta: float) -> void:
 				var lat_dir := lateral_wish.normalized()
 				velocity.x += lat_dir.x * config.slide_steer_accel * delta
 				velocity.z += lat_dir.z * config.slide_steer_accel * delta
-				# Preserve speed magnitude during lateral steering
 				var steered := Vector3(velocity.x, 0.0, velocity.z)
 				if steered.length() > speed:
 					steered = steered.normalized() * speed
 					velocity.x = steered.x
 					velocity.z = steered.z
 
-	# Clamp maximum downhill slide speed
 	var final_horiz := Vector3(velocity.x, 0.0, velocity.z)
 	if final_horiz.length() > config.max_slide_slope_speed:
 		final_horiz = final_horiz.normalized() * config.max_slide_slope_speed
@@ -468,7 +991,6 @@ func _process_slide_movement(wish_dir: Vector3, delta: float) -> void:
 func _process_air_movement(wish_dir: Vector3, input_vec: Vector2, delta: float) -> void:
 	velocity.y -= config.gravity * delta
 
-	# Apex Lurch / Tap-Strafing within the post-jump lurch window
 	if lurch_timer > 0.0 and wish_dir != Vector3.ZERO:
 		var lurch_decay := clampf(lurch_timer / maxf(config.lurch_window, 0.01), 0.0, 1.0)
 		if scroll_forward_pulses > 0:
@@ -478,8 +1000,6 @@ func _process_air_movement(wish_dir: Vector3, input_vec: Vector2, delta: float) 
 			_apply_lurch(wish_dir, config.lurch_key_strength * lurch_decay)
 
 	prev_air_input = input_vec
-
-	# Calibrated Apex air strafing (weaker than TF|2 so Lurch drives sharp redirects)
 	_air_accelerate(wish_dir, config.sprint_speed * speed_multiplier, config.air_accel, delta)
 
 
@@ -550,7 +1070,6 @@ func _perform_jump(ceiling_blocked: bool) -> void:
 	var mult_idx := mini(jump_fatigue_level, config.jump_fatigue_vel_multipliers.size() - 1)
 	var fatigue_vel_mult := config.jump_fatigue_vel_multipliers[mult_idx] if mult_idx >= 0 else 1.0
 
-	# Slight horizontal speed bleed on fatigued b-hops (prevents infinite flat TF|2 b-hopping)
 	if jump_fatigue_level > 0 and not is_sliding:
 		velocity.x *= config.fatigued_bhop_speed_retention
 		velocity.z *= config.fatigued_bhop_speed_retention
@@ -562,7 +1081,6 @@ func _perform_jump(ceiling_blocked: bool) -> void:
 	is_sliding = false
 
 	var used_fatigue_level := jump_fatigue_level
-	# Advance jump fatigue for consecutive jumps within recovery window
 	var max_fatigue := maxi(config.jump_fatigue_vel_multipliers.size() - 1, 1)
 	jump_fatigue_level = mini(jump_fatigue_level + 1, max_fatigue)
 	jump_fatigue_timer = config.jump_fatigue_recovery_time
@@ -574,10 +1092,8 @@ func _perform_jump(ceiling_blocked: bool) -> void:
 
 
 func _can_wall_bounce() -> bool:
-	# Fatigue Wall-Bounce works even from 0 horizontal speed!
 	if is_jump_fatigued():
 		return true
-	# Standard wall-bounce requires momentum (e.g. from sprint/slide-jump)
 	return get_horizontal_speed() >= config.wall_bounce_min_speed
 
 
@@ -612,7 +1128,6 @@ func _perform_wall_bounce(wall_normal: Vector3) -> void:
 	wall_bounce_cooldown = config.wall_bounce_cooldown_time
 	wall_bounce_state_timer = 0.38
 	lurch_timer = config.lurch_window
-	# Wall-bouncing in Apex refreshes/preserves slide flow
 	slide_cooldown = 0.0
 
 	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
@@ -639,7 +1154,6 @@ func _is_ceiling_blocked() -> bool:
 
 
 func _get_slope_downhill_factor() -> float:
-	## Positive when moving downhill, negative when moving uphill, 0 on flat ground
 	var n := get_floor_normal()
 	if n == Vector3.ZERO or n.y >= 0.995:
 		return 0.0
@@ -668,6 +1182,8 @@ func _update_collider_and_camera(input_vec: Vector2, delta: float) -> void:
 
 	var speed := get_horizontal_speed()
 	var fov_t := clampf((speed - config.fov_speed_threshold) / 8.0, 0.0, 1.0)
+	if superglide_state_timer > 0.0:
+		fov_t = maxf(fov_t, 0.95)
 	var target_fov := lerpf(config.base_fov, config.max_fov, fov_t)
 	fp_camera.fov = lerpf(fp_camera.fov, target_fov, clampf(10.0 * delta, 0.0, 1.0))
 	tp_camera.fov = lerpf(tp_camera.fov, target_fov - 5.0, clampf(10.0 * delta, 0.0, 1.0))
@@ -676,6 +1192,8 @@ func _update_collider_and_camera(input_vec: Vector2, delta: float) -> void:
 	if is_sliding:
 		var side_sign := -1.0 if input_vec.x >= 0.0 else 1.0
 		target_tilt = deg_to_rad(config.slide_camera_tilt_deg * side_sign)
+	elif is_climbing:
+		target_tilt = deg_to_rad(-input_vec.x * 2.5)
 	else:
 		target_tilt = deg_to_rad(-input_vec.x * config.strafe_camera_tilt_deg)
 	current_tilt = lerpf(current_tilt, target_tilt, clampf(10.0 * delta, 0.0, 1.0))
@@ -683,7 +1201,19 @@ func _update_collider_and_camera(input_vec: Vector2, delta: float) -> void:
 
 
 func _update_move_state(on_floor: bool) -> void:
-	if wall_bounce_state_timer > 0.0:
+	if active_zipline != null:
+		state = MoveState.ZIPLINE
+	elif is_mantling:
+		state = MoveState.MANTLE
+	elif is_climbing:
+		state = MoveState.CLIMB
+	elif superglide_state_timer > 0.0:
+		state = MoveState.SUPERGLIDE
+	elif superjump_state_timer > 0.0:
+		state = MoveState.SUPERJUMP
+	elif double_jump_state_timer > 0.0:
+		state = MoveState.DOUBLE_JUMP
+	elif wall_bounce_state_timer > 0.0:
 		state = MoveState.FATIGUE_BOUNCE if last_wall_bounce_was_fatigue else MoveState.WALL_BOUNCE
 	elif dead_slide_feedback_timer > 0.0 and on_floor and is_crouching and not is_sliding:
 		state = MoveState.DEAD_SLIDE
@@ -708,7 +1238,33 @@ func _update_character_visual(delta: float) -> void:
 		return
 	var speed := get_horizontal_speed()
 
-	if is_sliding:
+	if active_zipline != null:
+		# Hanging from zipline with arms raised
+		visual_body.position.y = lerpf(visual_body.position.y, -0.15, 14.0 * delta)
+		visual_body.rotation.x = lerpf(visual_body.rotation.x, deg_to_rad(14.0), 12.0 * delta)
+		visual_left_arm.rotation.x = lerpf(visual_left_arm.rotation.x, deg_to_rad(-150.0), 14.0 * delta)
+		visual_right_arm.rotation.x = lerpf(visual_right_arm.rotation.x, deg_to_rad(-155.0), 14.0 * delta)
+		visual_left_leg.rotation.x = lerpf(visual_left_leg.rotation.x, deg_to_rad(18.0), 12.0 * delta)
+		visual_right_leg.rotation.x = lerpf(visual_right_leg.rotation.x, deg_to_rad(-12.0), 12.0 * delta)
+	elif is_climbing or is_mantling:
+		# Climbing / Mantling alternating arm & leg scramble
+		run_anim_time += delta * 14.0
+		var climb_swing := sin(run_anim_time) * 0.65
+		visual_body.position.y = lerpf(visual_body.position.y, 0.05, 14.0 * delta)
+		visual_body.rotation.x = lerpf(visual_body.rotation.x, deg_to_rad(-18.0 if is_mantling else -6.0), 14.0 * delta)
+		visual_left_arm.rotation.x = deg_to_rad(-125.0) + climb_swing
+		visual_right_arm.rotation.x = deg_to_rad(-125.0) - climb_swing
+		visual_left_leg.rotation.x = -climb_swing * 0.6 - 0.25
+		visual_right_leg.rotation.x = climb_swing * 0.6 - 0.25
+	elif superglide_state_timer > 0.0:
+		# Superglide aerodynamic dive pose
+		visual_body.position.y = lerpf(visual_body.position.y, -0.25, 16.0 * delta)
+		visual_body.rotation.x = lerpf(visual_body.rotation.x, deg_to_rad(-32.0), 16.0 * delta)
+		visual_left_leg.rotation.x = lerpf(visual_left_leg.rotation.x, deg_to_rad(35.0), 16.0 * delta)
+		visual_right_leg.rotation.x = lerpf(visual_right_leg.rotation.x, deg_to_rad(-45.0), 16.0 * delta)
+		visual_left_arm.rotation.x = lerpf(visual_left_arm.rotation.x, deg_to_rad(35.0), 16.0 * delta)
+		visual_right_arm.rotation.x = lerpf(visual_right_arm.rotation.x, deg_to_rad(35.0), 16.0 * delta)
+	elif is_sliding:
 		visual_body.position.y = lerpf(visual_body.position.y, -0.45, 14.0 * delta)
 		visual_body.rotation.x = lerpf(visual_body.rotation.x, deg_to_rad(42.0), 14.0 * delta)
 		visual_right_leg.rotation.x = lerpf(visual_right_leg.rotation.x, deg_to_rad(-65.0), 14.0 * delta)
@@ -761,6 +1317,14 @@ func get_jump_fatigue_ratio() -> float:
 	return clampf(jump_fatigue_timer / config.jump_fatigue_recovery_time, 0.0, 1.0)
 
 
+func is_in_superglide_window() -> bool:
+	if superglide_post_timer > 0.0:
+		return true
+	if is_mantling and config and config.mantle_duration > 0.0:
+		return (mantle_elapsed / config.mantle_duration) >= config.superglide_mantle_progress_start
+	return false
+
+
 func get_horizontal_speed() -> float:
 	return Vector2(velocity.x, velocity.z).length()
 
@@ -778,6 +1342,12 @@ func get_state_name() -> String:
 		MoveState.SLIDE: return "SLIDE"
 		MoveState.DEAD_SLIDE: return "DEAD SLIDE!"
 		MoveState.AIR: return "AIR"
+		MoveState.CLIMB: return "CLIMB"
+		MoveState.MANTLE: return "MANTLE"
+		MoveState.SUPERGLIDE: return "SUPERGLIDE!"
+		MoveState.ZIPLINE: return "ZIPLINE"
+		MoveState.SUPERJUMP: return "SUPERJUMP!"
+		MoveState.DOUBLE_JUMP: return "DOUBLE JUMP!"
 		MoveState.WALL_BOUNCE: return "WALL BOUNCE"
 		MoveState.FATIGUE_BOUNCE: return "FATIGUE BOUNCE"
 	return "UNKNOWN"

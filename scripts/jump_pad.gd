@@ -29,4 +29,4 @@ func _on_body_entered(body: Node3D) -> void:
 	var fwd_spd := slide_forward_speed if player.is_sliding else normal_forward_speed
 
 	var launch_vel := launch_dir * maxf(fwd_spd, horiz_vel.length()) + Vector3(0.0, up_spd, 0.0)
-	player.launch(launch_vel, lurch_window_bonus)
+	player.launch(launch_vel, lurch_window_bonus, true)
