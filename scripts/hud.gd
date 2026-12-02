@@ -2,8 +2,8 @@ extends CanvasLayer
 class_name ApexMovementHUD
 
 ## Real-time Apex / Source Movement Telemetry HUD
-## Displays: UPS & m/s speed, movement state, lurch window, slide cooldown,
-## live key-press overlay (WASD / C / Ctrl / Space / WheelUp / WheelDown), and controls guide.
+## Displays: UPS & m/s speed, movement state (including Dead Slide & Fatigue Bounce),
+## Lurch window, Slide CD, Jump Fatigue level/recovery, live key-press overlay, and controls guide.
 
 @export var player_path: NodePath
 
@@ -15,6 +15,8 @@ var state_label: Label
 var speed_bar: ProgressBar
 var lurch_bar: ProgressBar
 var slide_cd_bar: ProgressBar
+var fatigue_bar: ProgressBar
+var fatigue_lbl: Label
 var status_label: Label
 var help_panel: PanelContainer
 
@@ -57,12 +59,12 @@ func _build_ui() -> void:
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(crosshair)
 
-	# 2. Bottom-Center Speedometer & State Panel
+	# 2. Bottom-Center Speedometer & Telemetry Panel
 	var speed_panel := _make_panel()
 	speed_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	speed_panel.offset_left = -160
-	speed_panel.offset_right = 160
-	speed_panel.offset_top = -155
+	speed_panel.offset_left = -195
+	speed_panel.offset_right = 195
+	speed_panel.offset_top = -165
 	speed_panel.offset_bottom = -20
 	root.add_child(speed_panel)
 
@@ -97,7 +99,7 @@ func _build_ui() -> void:
 	speed_bar.custom_minimum_size = Vector2(0, 8)
 	speed_vbox.add_child(speed_bar)
 
-	# Lurch window & Slide CD bars
+	# Lurch window, Slide CD, and Jump Fatigue bars
 	var bars_row := HBoxContainer.new()
 	bars_row.add_theme_constant_override("separation", 8)
 	speed_vbox.add_child(bars_row)
@@ -120,7 +122,7 @@ func _build_ui() -> void:
 	var slide_col := VBoxContainer.new()
 	slide_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var slide_lbl := Label.new()
-	slide_lbl.text = "滑铲加速就绪"
+	slide_lbl.text = "滑铲冷却就绪"
 	slide_lbl.add_theme_font_size_override("font_size", 11)
 	slide_lbl.add_theme_color_override("font_color", Color(0.45, 0.95, 0.65))
 	slide_cd_bar = ProgressBar.new()
@@ -131,6 +133,21 @@ func _build_ui() -> void:
 	slide_col.add_child(slide_lbl)
 	slide_col.add_child(slide_cd_bar)
 	bars_row.add_child(slide_col)
+
+	var fatigue_col := VBoxContainer.new()
+	fatigue_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fatigue_lbl = Label.new()
+	fatigue_lbl.text = "跳跃疲劳 Lv.0"
+	fatigue_lbl.add_theme_font_size_override("font_size", 11)
+	fatigue_lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.48))
+	fatigue_bar = ProgressBar.new()
+	fatigue_bar.min_value = 0.0
+	fatigue_bar.max_value = 1.0
+	fatigue_bar.show_percentage = false
+	fatigue_bar.custom_minimum_size = Vector2(0, 6)
+	fatigue_col.add_child(fatigue_lbl)
+	fatigue_col.add_child(fatigue_bar)
+	bars_row.add_child(fatigue_col)
 
 	# 3. Bottom-Right Input Visualizer (for observing Tap-Strafe / B-hop inputs)
 	var keys_panel := _make_panel()
@@ -174,8 +191,8 @@ func _build_ui() -> void:
 	help_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	help_panel.offset_left = 18
 	help_panel.offset_top = 18
-	help_panel.offset_right = 355
-	help_panel.offset_bottom = 260
+	help_panel.offset_right = 375
+	help_panel.offset_bottom = 282
 	root.add_child(help_panel)
 
 	var help_vbox := VBoxContainer.new()
@@ -183,7 +200,7 @@ func _build_ui() -> void:
 	help_panel.add_child(help_vbox)
 
 	var title := Label.new()
-	title.text = "APEX 类起源引擎身法测试场"
+	title.text = "Gpex — Apex 类起源引擎身法测试场"
 	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
 	help_vbox.add_child(title)
@@ -191,12 +208,13 @@ func _build_ui() -> void:
 	var controls_text := Label.new()
 	controls_text.text = (
 		"WASD: 移动  |  鼠标前滚轮: 前进 (Tap-Strafe)\n" +
-		"Space / 鼠标后滚轮: 跳跃 (连跳 B-Hop / 蹬墙跳)\n" +
+		"Space / 鼠标后滚轮: 跳跃 (连跳 / 蹬墙跳)\n" +
 		"C: 切换蹲/滑铲  |  Ctrl: 长按蹲/滑铲\n" +
 		"Shift: 走/跑切换  |  F1: 开关自动冲刺\n" +
 		"V: 切换第一/第三人称小人视角\n" +
 		"R: 重置位置  |  H: 隐藏提示  |  ESC: 解锁鼠标\n\n" +
-		"身法提示: 冲刺+滑铲跳 → 空中松W按A/D+转视角+狂搓前滚轮 = TS变向"
+		"TS: 滑铲跳 → 空中松W按A/D+转视角+搓前滚轮\n" +
+		"疲劳蹬墙跳: 原地先小跳触发疲劳 → 贴墙再跳(无需助跑)"
 	)
 	controls_text.add_theme_font_size_override("font_size", 12)
 	controls_text.add_theme_color_override("font_color", Color(0.88, 0.90, 0.94))
@@ -245,7 +263,7 @@ func _make_key_box(id: String, text: String, min_width: int) -> PanelContainer:
 
 
 func _process(_delta: float) -> void:
-	if not player:
+	if not player or not player.config:
 		return
 
 	var ups := player.get_ups()
@@ -256,12 +274,15 @@ func _process(_delta: float) -> void:
 	state_label.text = player.get_state_name()
 	speed_bar.value = ups
 
-	# Color state label based on state
 	match player.state:
 		ApexPlayer.MoveState.SLIDE:
 			state_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
+		ApexPlayer.MoveState.DEAD_SLIDE:
+			state_label.add_theme_color_override("font_color", Color(1.0, 0.26, 0.26))
 		ApexPlayer.MoveState.WALL_BOUNCE:
 			state_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.65))
+		ApexPlayer.MoveState.FATIGUE_BOUNCE:
+			state_label.add_theme_color_override("font_color", Color(0.88, 0.45, 1.0))
 		ApexPlayer.MoveState.AIR:
 			state_label.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
 		ApexPlayer.MoveState.SPRINT:
@@ -269,14 +290,15 @@ func _process(_delta: float) -> void:
 		_:
 			state_label.add_theme_color_override("font_color", Color(0.82, 0.85, 0.90))
 
-	lurch_bar.value = clampf(player.lurch_timer / maxf(player.lurch_window, 0.01), 0.0, 1.0)
-	slide_cd_bar.value = 1.0 - clampf(player.slide_boost_cooldown / maxf(player.slide_boost_cooldown_time, 0.01), 0.0, 1.0)
+	lurch_bar.value = clampf(player.lurch_timer / maxf(player.config.lurch_window, 0.01), 0.0, 1.0)
+	slide_cd_bar.value = 1.0 - clampf(player.slide_cooldown / maxf(player.config.slide_cooldown_time, 0.01), 0.0, 1.0)
+	fatigue_bar.value = player.get_jump_fatigue_ratio()
+	fatigue_lbl.text = "跳跃疲劳 Lv.%d" % player.jump_fatigue_level
 
 	var cam_str := "第三人称 (3P)" if player.is_third_person else "第一人称 (1P)"
 	var sprint_str := "ON" if player.auto_sprint else "OFF"
 	status_label.text = "自动冲刺[F1]: %s  |  视角[V]: %s" % [sprint_str, cam_str]
 
-	# Update live key visualizer
 	_set_key_active("w", Input.is_physical_key_pressed(KEY_W), COLOR_ACTIVE)
 	_set_key_active("a", Input.is_physical_key_pressed(KEY_A), COLOR_ACTIVE)
 	_set_key_active("s", Input.is_physical_key_pressed(KEY_S), COLOR_ACTIVE)

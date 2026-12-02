@@ -2,13 +2,12 @@
 
 ## 1. 项目定位
 
-**Gpex** 是一个基于 **Godot 4 (Forward+)** 搭建的 **类 Apex Legends（魔改起源引擎 / r5）身法物理引擎与可操作测试沙盒**。
+**Gpex** 是一个基于 **Godot 4 (Forward+)** 搭建的 **自研 FPS 底层移动框架（对标 Apex Legends 魔改起源引擎 / r5 手感）** 及配套身法测试沙盒。
 
-项目核心目标不是复刻通用 Source / Titanfall 2 的“低摩擦滑冰 + 无限连跳”，而是精准还原 **Apex Legends 特有的魔改起源引擎手感**：
-- 爆发强、但平地衰减快、强依赖节奏与斜坡的 **Apex 滑铲**；
-- 存在明确衰减惩罚、同时又能衍生出疲劳蹬墙跳（Fatigue Wall-Bounce）等高阶技巧的 **跳跃疲劳（Jump Fatigue）**；
-- 围绕 **前滚轮前进（Tap-Strafe / Lurch）** 与 **后滚轮跳跃（B-Hop / Wall-Bounce）** 构建的 PC 身法操控体系；
-- 可视化小人（1P/3P 切换）与实时遥测 HUD，便于直观调试每一项物理参数与身法窗口。
+项目核心目标：
+- **手感精准对标 Apex Legends**：区分于 Titanfall 2 / 经典 Source 的“低摩擦滑冰 + 无限连跳”，严格还原平地高滑铲摩擦与死滑（Dead Slide）、跳跃疲劳（Jump Fatigue）与疲劳蹬墙跳（Fatigue Wall-Bounce），以及受限裸空速 + 0.45s Lurch/Tap-Strafe 体系；
+- **面向后续战斗/武器/技能的模块化架构**：将物理配置抽离为独立 `ApexMovementConfig` Resource，预留 `speed_multiplier` / `jump_multiplier` 运行时修饰器与移动事件信号，便于后续扩展持枪/收枪、ADS、英雄位移技能与音效/动画状态机；
+- **可视化调试沙盒**：自带 1P/3P 可操作小人、测试场与实时遥测 HUD，便于直观验证物理手感与参数曲线。
 
 ---
 
@@ -50,17 +49,15 @@ Gpex/
 
 ---
 
-## 4. 里程碑规划（草案）
+## 4. 里程碑规划
 
 - **Phase 0（已完成）**：基础原型搭建（120Hz 物理、双滚轮键位、1P/3P 小人、测试场、HUD、Git 仓库初始化）。
-- **Phase 1（下一步核心）**：**从 TF|2 转向真实 Apex 手感**
-  - 重构平地/斜坡滑铲摩擦曲线与死滑（Dead Slide）机制；
-  - 实现跳跃疲劳（Jump Fatigue）衰减曲线、恢复时间与 HUD 疲劳指示；
-  - 校准空中加速、B-Hop 速度衰减与 Lurch 转向手感。
-- **Phase 2（进阶身法，视需求确认）**：
-  - 爬墙（Climb / Mantle）与翻越；
-  - 疲劳蹬墙跳（Fatigue Wall-Bounce）；
-  - Superglide（超级滑铲跳）与常见高阶身法（Neo-Strafe / Ras-Strafe 等验证）。
-- **Phase 3（测试场与调参体验）**：
-  - 参数预设切换（如 Apex 原版预设 vs 爽快娱乐预设）与运行时调参面板；
-  - 针对新身法扩建测试场区域（SG 矮箱、疲劳墙、标准靶场距离标尺等）。
+- **Phase 1（已完成 — v0.2）**：**从 TF|2 转向真实 Apex 手感 + 模块化重构**
+  - 抽离 `scripts/movement_config.gd` (`ApexMovementConfig` Resource) 及运行时修饰器/信号接口；
+  - 重构平地/下坡/上坡滑铲摩擦曲线、侧向转向限制与死滑（Dead Slide）机制；
+  - 实现跳跃疲劳（Jump Fatigue）衰减曲线、落地恢复计时、疲劳蹬墙跳（Fatigue Wall-Bounce）与 HUD 疲劳遥测；
+  - 校准空中加速（`air_accel: 28 -> 14`）、疲劳 B-Hop 掉速与 Lurch 转向手感。
+- **Phase 2（后续规划）**：
+  - 爬墙（Climb / Mantle）与翻越 + 爬墙重置疲劳/滑铲冷却；
+  - Superglide（超级滑铲跳）；
+  - 接入武器状态（持枪/收枪/ADS 移速修饰）与英雄技能接口示例。
